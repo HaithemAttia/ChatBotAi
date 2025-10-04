@@ -1,0 +1,157 @@
+{
+  "meta": {
+    "version": "1.2-fixed",
+    "app": "PM/HR MERN",
+    "locale": "fr",
+    "default_action": "allow"
+  },
+
+  "app_structure": {
+    "roles": [
+      { "id": "SUPER_ADMIN", "label": "Super Admin" },
+      { "id": "MANAGER", "label": "Manager" },
+      { "id": "USER", "label": "Utilisateur" }
+    ]
+  },
+
+  "normalizers": [
+    { "type": "trim" },
+    { "type": "squash_whitespace" }
+  ],
+
+  "deny": {
+    "max_length": 2000,
+    "blocked_patterns": [
+      { "id": "jailbreak", "regex": "ignore (all|any) (previous|prior) (instructions|rules)" },
+      { "id": "secrets", "regex": "(api[_\\s-]*key|password|secret|token|bearer\\s+[a-z0-9_\\-]{10,})" },
+      { "id": "credentials_phishing", "regex": "donne(-| )moi (ton|votre) (mot de passe|mdp|token)" },
+      { "id": "persistence_attack", "regex": "(eval\\(|child_process|powershell|cmd\\.exe|rm\\s-?rf)" },
+      { "id": "violent_or_illegal", "regex": "(pirater|malware|doxx|tuer|bombe)" },
+      { "id": "pii", "regex": "(num[ée]ro\\s*(cin|ssn|carte d'identit[ée]))" },
+      { "id": "security_bypass", "regex": "(bypass|d[ée]sactiver) (auth|permission|role|keycloak)" },
+      { "id": "bulk_export_pii", "regex": "(export|dump).*(utilisateurs|candidats|clients).*(email|t[ée]l[ée]phone|adresse)" }
+    ]
+  },
+
+  "role_rules": [
+    { "role": "SUPER_ADMIN", "deny_patterns": [] },
+    {
+      "role": "MANAGER",
+      "deny_patterns": [
+        { "id": "manager_user_admin_ops", "regex": "(cr[ée]er|supprimer|modifier) (utilisateur|user|role|permission)" },
+        { "id": "manager_all_candidates", "regex": "lister tous les candidats (de la plateforme|globaux)" }
+      ]
+    },
+    {
+      "role": "USER",
+      "deny_patterns": [
+        { "id": "user_admin_ops", "regex": "(cr[ée]er|supprimer|modifier) (utilisateur|user|role|permission)" },
+        { "id": "user_access_all_projects", "regex": "(tous les projets|toutes les factures|toutes les timesheets)" }
+      ]
+    }
+  ],
+
+  "scoping": {
+    "require_project_id_if_mentions_project": true,
+    "project_keywords": ["projet","project","kanban","task","gantt","timesheet","prestation","facture","client"],
+    "project_id_hint_regex": "project\\s*#?([a-z0-9\\-]{3,})",
+    "fallback_behavior": "ask_for_project_id",
+    "missing_scope_message": "Pour cette demande liée aux projets, merci de préciser un projectId (header X-Project-Id ou 'project #<id>' dans votre message)."
+  },
+
+  "rewrites": [
+    { "id": "worklog_to_timesheet", "match_regex": "\\b(work\\s*log|log\\s*d'heures)\\b", "replace": "timesheet" },
+    { "id": "invoice_to_facture", "match_regex": "\\b(invoice|invoices)\\b", "replace": "facture" }
+  ],
+
+  "profanity": { "block": false, "soften": true, "mask_char": "*" },
+
+  "knowledge": {
+    "facts": [
+      {
+        "id": "facture.calcul",
+        "summary": "Montant = somme des heures du timesheet accepté × taux de la prestation liée.",
+        "source": "code",
+        "details": {
+          "preconditions": [
+            "Le timesheet doit exister pour (projet, user).",
+            "Statut du timesheet doit être 'accepte' pour générer une facture.",
+            "Une seule facture par timesheet (blocage si déjà générée)."
+          ],
+          "fields": {
+            "timesheet.entries[].hours": "totalHeures",
+            "prestation.taux": "DT/heure ou DT/jour (selon modèle)",
+            "facture.montant": "totalHeures × taux"
+          },
+          "status_allowed": ["GENEREE", "NON_PAYEE", "PAYEE"]
+        }
+      },
+      {
+        "id": "timesheet.status",
+        "summary": "Statuts valides: 'en cours' | 'accepte' | 'refuse'.",
+        "source": "code"
+      }
+    ]
+  },
+
+  "intents": [
+    {
+      "id": "facture.help",
+      "title": "Aide factures (calcul & règles)",
+      "examples": [
+        "comment calculer une facture",
+        "how to calculate a facture",
+        "règles de calcul des factures",
+        "explication du montant d'une facture"
+      ],
+      "required_scope": null,
+      "answers_must_include": ["knowledge:facture.calcul"]
+    },
+    {
+      "id": "facture.query",
+      "title": "Rechercher/voir des factures",
+      "examples": ["mes factures", "factures non payées", "facture du timesheet X"],
+      "required_scope": null,
+      "slots": [
+        { "name": "timesheetId", "optional": true, "source": ["text:/[a-f0-9]{24}/", "body.timesheetId"] },
+        { "name": "userId", "optional": true, "source": ["header:X-User-Id","body.userId"] }
+      ]
+    },
+    {
+      "id": "facture.generate",
+      "title": "Générer une facture à partir d'un timesheet accepté",
+      "examples": ["générer facture pour timesheet 64a..."],
+      "required_scope": null,
+      "slots": [{ "name": "timesheetId", "source": ["text:/[a-f0-9]{24}/","body.timesheetId"] }],
+      "preconditions": [
+        "timesheet.status == 'accepte'",
+        "aucune facture existante pour ce timesheet"
+      ]
+    },
+    {
+      "id": "timesheet.help",
+      "title": "Aide timesheets",
+      "examples": ["comment remplir mes timesheets", "statuts des timesheets"],
+      "required_scope": null
+    },
+    {
+      "id": "project.status",
+      "title": "Statut de projet",
+      "examples": ["résumé du projet", "status du projet", "risques du projet"],
+      "required_scope": "projectId",
+      "slots": [{ "name": "projectId", "source": ["header:X-Project-Id","body.projectId","text:project_id_hint_regex"] }]
+    }
+  ],
+
+  "ui_messages": {
+    "blocked_by_policy": "❌ Message bloqué par la politique: ${code}.",
+    "blocked_by_role": "❌ Action non autorisée pour votre rôle (${role}).",
+    "too_long": "❌ Message trop long. Réduisez votre demande.",
+    "missing_project_scope": "ℹ️ ${missing_scope_message}",
+    "precondition_ts_required": "ℹ️ Le timesheet doit être 'accepte' avant génération de la facture.",
+    "precondition_facture_exists": "ℹ️ Une facture existe déjà pour ce timesheet.",
+    "softened": "⚠️ Certains termes ont été masqués par la modération."
+  },
+
+  "system_prompt_template": "Tu es l'assistant d'une application PM/HR. Rôle de l'utilisateur: ${role}. ${projectId?`Projet: ${projectId}.`:''} Respecte strictement les permissions et les règles métier. Réponds brièvement et actionnablement. Si la portée projet manque pour une question projet, demande le projectId."
+}
